@@ -122,6 +122,13 @@ table.cmp td.click:hover{background:var(--accent-soft)}
 .login label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:13px}
 .login input{padding:9px 10px}
 .gerr{color:var(--exp);font-size:13px;min-height:1em}
+.gerr.gok{color:var(--cash)}
+.login .ck.rem{flex-direction:row;font-weight:500}
+.login .ck.rem input{width:auto;padding:0}
+.glinks{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.linkbtn{background:none;border:0;padding:4px 0;color:var(--accent);font-weight:600;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.rkbox{display:flex;flex-direction:column;gap:10px;padding:14px;border-top:1px solid var(--line);background:var(--accent-soft)}
+code.rk{font-family:var(--f-num);font-size:clamp(14px,3.2vw,20px);letter-spacing:1px;direction:ltr;unicode-bidi:isolate;background:var(--surface);border:1px dashed var(--accent);border-radius:8px;padding:10px 12px;word-break:break-all;user-select:all}
 .ck{display:inline-flex;align-items:center;gap:4px;white-space:nowrap;font-size:13px}
 table.users td,table.users th{white-space:nowrap}
 table.users th.c,table.users td.c{text-align:center}
@@ -213,7 +220,7 @@ input.n,table.xl input.n,.ledger input.n{text-align:center!important}
 /* ربط Cashier بـ Firebase (مشروع raj-co) */
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import { initializeFirestore, doc, collection, getDoc, getDocs, setDoc, deleteDoc, onSnapshot, query, limit, orderBy, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
-import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserSessionPersistence, updatePassword } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
+import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, onAuthStateChanged, setPersistence, browserSessionPersistence, browserLocalPersistence, updatePassword, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 const CFG={apiKey:"AIzaSyDQ37XDYKYPpME5vRwt0emiNQj3dspQU7s",authDomain:"raj-co.firebaseapp.com",projectId:"raj-co",storageBucket:"raj-co.firebasestorage.app",messagingSenderId:"363251868503",appId:"1:363251868503:web:1cf69c6aca0b38d5eb5412"};
 // يكتشف اسم قاعدة البيانات في المشروع: (default) أو default
 async function detectDb(){
@@ -236,7 +243,8 @@ try{
   const DBID=await detectDb();
   const fs=initializeFirestore(app,{ignoreUndefinedProperties:true,experimentalForceLongPolling:true},DBID);
   const auth=getAuth(app);
-  try{await setPersistence(auth,browserSessionPersistence);}catch(e){}
+  const remember=(()=>{try{return localStorage.getItem('cashier.remember')==='1';}catch(e){return false;}})();
+  try{await setPersistence(auth,remember?browserLocalPersistence:browserSessionPersistence);}catch(e){}
   const wrapDoc=s=>({id:s.id,exists:s.exists(),data:()=>s.data(),metadata:s.metadata});
   const wrapQ=s=>({docs:s.docs.map(wrapDoc),size:s.size,empty:s.empty,docChanges:()=>s.docChanges().map(c=>({type:c.type,doc:wrapDoc(c.doc),oldIndex:c.oldIndex,newIndex:c.newIndex}))});
   const dref=p=>{const r=doc(fs,p);return{id:r.id,path:p,_r:r,get:async()=>wrapDoc(await getDoc(r)),set:d=>setDoc(r,d),delete:()=>deleteDoc(r),onSnapshot:(n,e)=>onSnapshot(r,s=>n(wrapDoc(s)),e)};};
@@ -258,7 +266,11 @@ try{
     if(!r.ok){let m="";try{const j=await r.json();m=(j.error&&(j.error.status+" "+j.error.message))||"";}catch(e){}throw new Error("HTTP "+r.status+" "+m);}
   }
   const updatePw=pw=>updatePassword(auth.currentUser,pw);
-  window.__fbResolve({fdb,fauth,createSecondaryUser,restCommit,updatePw,DBID});
+  const setPersist=l=>setPersistence(auth,l?browserLocalPersistence:browserSessionPersistence);
+  const sendLink=(email,url)=>sendSignInLinkToEmail(auth,email,{url,handleCodeInApp:true});
+  const isLink=h=>isSignInWithEmailLink(auth,h);
+  const signInLink=(email,h)=>signInWithEmailLink(auth,email,h);
+  window.__fbResolve({fdb,fauth,createSecondaryUser,restCommit,updatePw,setPersist,sendLink,isLink,signInLink,DBID});
 }catch(e){window.__fbResolve({error:e});}
 </script>
 <script>
@@ -817,14 +829,23 @@ async function makeWrap(pw,bundle){const salt=b64(rnd(16));const kek=await kekFr
   const a=await aesEnc(kek,raw), b=await aesEnc(kek,TE.encode(JSON.stringify(bundle||{})));return{wk:{s:salt,iv:a.iv,ct:a.ct},wb:b};}
 async function openWrap(pw,x){try{const kek=await kekFrom(pw,x.wk.s);const dk=await impKey(await aesDec(kek,x.wk));
   let b={};if(x.wb)b=JSON.parse(TD.decode(await aesDec(kek,x.wb)));return{dk,b};}catch(e){return null;}}
+const B32='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function genRK(){const b=rnd(20);let bits=0,val=0,out='';for(const x of b){val=(val<<8)|x;bits+=8;while(bits>=5){out+=B32[(val>>>(bits-5))&31];bits-=5;}}return out.match(/.{4}/g).join('-');}
+const normRK=k=>String(k||'').toUpperCase().replace(/[^A-Z2-7]/g,'');
+const maskEm=e=>{const[a,d]=String(e).split('@');return (a||'').slice(0,2)+'•••@'+(d||'');};
+const emailOk=e=>/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 async function encWith(k,obj){return aesEnc(k,TE.encode(JSON.stringify(obj)));}
 async function decWith(k,o){try{return JSON.parse(TD.decode(await aesDec(k,o)));}catch(e){return null;}}
 async function loadAK(){AK=myBundle&&myBundle.ak?await impKey(ub64(myBundle.ak)):null;}
 const needsTemp=u=>!u.wb;
 const withTimeout=(p,ms,msg)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(Object.assign(new Error(msg||'timeout'),{code:'timeout'})),ms))]);
 async function createFbUser(u,secret){await FBX.createSecondaryUser(emailOf(u),secret);}
-async function fbSignIn(u,pw,bundle){const fp=bundle&&bundle.sec?bundle.sec:await deriveFbPw(u,pw);await fauth.signInWithEmailAndPassword(emailOf(u),fp);}
-function fbErr(e){const c=e&&e.code||'';return c==='noacct'?'حسابك يحتاج كلمة سر مؤقتة من المالك قبل الدخول.':c==='auth/email-already-in-use'?'الحساب ده موجود بالفعل في Firebase Authentication. امسحه من Firebase Console ← Authentication ← Users وجرب تاني.':c==='auth/invalid-credential'||c==='auth/wrong-password'||c==='auth/invalid-login-credentials'?'حساب Firebase مش متطابق. امسح المستخدم من Firebase Console ← Authentication ← Users، وخلي المالك يدّيله كلمة سر مؤقتة جديدة.':c==='timeout'?'قاعدة البيانات مش بترد. اتأكد إن Firestore Database معمولة وإن القواعد متنشرة (Publish)، وجرب تاني.':c==='auth/requires-recent-login'?'لتغيير كلمة السر: اعمل تسجيل خروج ودخول تاني وبعدين غيّرها على طول.':c==='auth/too-many-requests'?'محاولات كتير. استنى شوية وجرب تاني.':c==='auth/operation-not-allowed'?'فعّل Email/Password من Firebase Console ← Authentication ← Sign-in method.':c==='auth/network-request-failed'?'مافيش اتصال بالإنترنت.':'حصل خطأ: '+(e&&(e.code||e.message)||'');}
+async function fbSignIn(u,pw,bundle){
+  if(bundle&&bundle.sec){try{await fauth.signInWithEmailAndPassword(emailOf(u),bundle.sec);return;}
+    catch(e){if(!pw||!/credential|wrong-password/.test(e&&e.code||''))throw e;
+      await fauth.signInWithEmailAndPassword(emailOf(u),await deriveFbPw(u,pw));try{await FBX.updatePw(bundle.sec);}catch(_){}return;}}
+  await fauth.signInWithEmailAndPassword(emailOf(u),await deriveFbPw(u,pw));}
+function fbErr(e){const c=e&&e.code||'';return c==='auth/unauthorized-continue-uri'||c==='auth/unauthorized-domain'?'لازم تضيف ramzghaly.github.io في Firebase Console ← Authentication ← Settings ← Authorized domains.':c==='auth/invalid-action-code'||c==='auth/expired-action-code'?'الرابط ده انتهى أو اتستخدم قبل كده. اطلب رابط جديد من «نسيت كلمة السر».':c==='auth/invalid-email'?'الإيميل مش مطابق للإيميل اللي اتبعتله الرابط.':c==='auth/quota-exceeded'?'اتبعت رسايل كتير النهارده. جرب بكرة.':c==='auth/operation-not-allowed'&&e.link?'فعّل Email link (passwordless sign-in) من Firebase Console ← Authentication ← Sign-in method ← Email/Password.':c==='noacct'?'حسابك يحتاج كلمة سر مؤقتة من المالك قبل الدخول.':c==='auth/email-already-in-use'?'الحساب ده موجود بالفعل في Firebase Authentication. امسحه من Firebase Console ← Authentication ← Users وجرب تاني.':c==='auth/invalid-credential'||c==='auth/wrong-password'||c==='auth/invalid-login-credentials'?'حساب Firebase مش متطابق. امسح المستخدم من Firebase Console ← Authentication ← Users، وخلي المالك يدّيله كلمة سر مؤقتة جديدة.':c==='timeout'?'قاعدة البيانات مش بترد. اتأكد إن Firestore Database معمولة وإن القواعد متنشرة (Publish)، وجرب تاني.':c==='auth/requires-recent-login'?'لتغيير كلمة السر: اعمل تسجيل خروج ودخول تاني وبعدين غيّرها على طول.':c==='auth/too-many-requests'?'محاولات كتير. استنى شوية وجرب تاني.':c==='auth/operation-not-allowed'?'فعّل Email/Password من Firebase Console ← Authentication ← Sign-in method.':c==='auth/network-request-failed'?'مافيش اتصال بالإنترنت.':'حصل خطأ: '+(e&&(e.code||e.message)||'');}
 async function pack(obj,k=DK){if(!encOn())return obj;if(!k)throw new Error('locked');return encDoc(obj,k);}
 
 /* ---------- users & permissions ---------- */
@@ -864,24 +885,27 @@ function canEditDay(){if(!canWrite||!me||curBranch==='all'||!has('day_edit'))ret
 function userName(u){return users[u]?.name||u||'';}
 function fmtTime(t){if(!t)return'';const d=new Date(t);return d.toLocaleDateString('en-GB')+' '+d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});}
 async function hashPw(salt,pw){const b=await crypto.subtle.digest('SHA-256',TE.encode(salt+':'+pw));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');}
-const SKEY='cashier.session', IDLE_MIN=30;
-async function saveSession(){try{sessionStorage.setItem(SKEY,JSON.stringify({u:me,w:(users[me]?.wk?.ct||users[me]?.hash||'').slice(0,24),k:DK?b64(await crypto.subtle.exportKey('raw',DK)):null,b:myBundle||{},t:Date.now()}));}catch(e){}}
+const SKEY='cashier.session', IDLE_MIN=30, REMK='cashier.remember', REM_DAYS=30;
+function remembered(){try{return localStorage.getItem(REMK)==='1';}catch(e){return false;}}
+function setRemember(on){try{on?localStorage.setItem(REMK,'1'):localStorage.removeItem(REMK);}catch(e){}}
+function SS(){try{return remembered()?localStorage:sessionStorage;}catch(e){return sessionStorage;}}
+async function saveSession(){try{try{localStorage.setItem('cashier.lastUser',me);}catch(_){}SS().setItem(SKEY,JSON.stringify({u:me,w:(users[me]?.wk?.ct||users[me]?.hash||'').slice(0,24),k:DK?b64(await crypto.subtle.exportKey('raw',DK)):null,b:myBundle||{},t:Date.now(),r:remembered()?1:0}));}catch(e){}}
 function clearSession(){try{sessionStorage.removeItem(SKEY);localStorage.removeItem(SKEY);}catch(e){}}
-async function restoreSession(){try{const s=JSON.parse(sessionStorage.getItem(SKEY)||'null');if(!s)return false;const u=users[s.u];
-  if(!u||u.locked||u.mustChange||Date.now()-s.t>IDLE_MIN*60000)return false;
+async function restoreSession(){try{const s=JSON.parse(SS().getItem(SKEY)||'null');if(!s)return false;const u=users[s.u];
+  if(!u||u.locked||u.mustChange||Date.now()-s.t>(s.r?REM_DAYS*1440:IDLE_MIN)*60000)return false;
   if(encOn()){if(!u.wk||u.wk.ct.slice(0,24)!==s.w||!s.k)return false;DK=await crypto.subtle.importKey('raw',ub64(s.k),'AES-GCM',true,['encrypt','decrypt']);}
   else if(!u.hash||u.hash.slice(0,24)!==s.w)return false;
   if(!fauth.currentUser||fauth.currentUser.email!==emailOf(s.u))return false;
   myBundle=s.b||{};await loadAK();
   me=s.u;return true;}catch(e){return false;}}
 function kick(msg){flushAllAudit();AK=null;myBundle={};stopData();fauth.signOut().catch(()=>{});me=null;DK=null;clearSession();gateMsg=msg;gateStep='login';wipePlain();render();}
-function checkMe(){if(!me)return;const u=users[me];let s=null;try{s=JSON.parse(sessionStorage.getItem(SKEY)||'null');}catch(e){}
+function checkMe(){if(!me)return;const u=users[me];let s=null;try{s=JSON.parse(SS().getItem(SKEY)||'null');}catch(e){}
   const tag=(u?.wk?.ct||u?.hash||'').slice(0,24);
   if(!u)return kick('تم حذف حسابك.');if(u.locked)return kick('تم إيقاف حسابك. تواصل مع المالك.');
   if(s&&s.u===me&&s.w!==tag)return kick('تم تغيير كلمة السر، سجّل الدخول مرة أخرى.');}
 let lastAct=Date.now();
-['click','keydown','input'].forEach(ev=>document.addEventListener(ev,()=>{lastAct=Date.now();try{const s=JSON.parse(sessionStorage.getItem(SKEY)||'null');if(s){s.t=lastAct;sessionStorage.setItem(SKEY,JSON.stringify(s));}}catch(e){}},true));
-setInterval(()=>{if(me&&Date.now()-lastAct>IDLE_MIN*60000){logAudit({a:'خروج تلقائي بعد عدم النشاط'});kick(`تم تسجيل الخروج تلقائياً بعد ${IDLE_MIN} دقيقة بدون نشاط.`);}},30000);
+['click','keydown','input'].forEach(ev=>document.addEventListener(ev,()=>{lastAct=Date.now();try{const st=SS(),s=JSON.parse(st.getItem(SKEY)||'null');if(s){s.t=lastAct;st.setItem(SKEY,JSON.stringify(s));}}catch(e){}},true));
+setInterval(()=>{if(me&&!remembered()&&Date.now()-lastAct>IDLE_MIN*60000){logAudit({a:'خروج تلقائي بعد عدم النشاط'});kick(`تم تسجيل الخروج تلقائياً بعد ${IDLE_MIN} دقيقة بدون نشاط.`);}},30000);
 function setBranches(list){const ok=userBranches();list=[...new Set(list)].filter(b=>ok.includes(b));if(!list.length)list=[ok[0]||'50'];
   list.sort((a,b)=>Object.keys(BR).indexOf(a)-Object.keys(BR).indexOf(b));
   selBr=list;curBranch=list.length===1?list[0]:'all';try{localStorage.setItem('cashier.branches',JSON.stringify(list));}catch(_){}applyBranch();}
@@ -930,7 +954,9 @@ function diffDay(a,b){const ch=[];const A=(a&&(a.rows||(a.rev?toRows(a):[])))||[
   return ch;}
 
 /* ---------- login gate ---------- */
-let gateStep='login', gateUser='', gateMsg='';
+let gateStep='login', gateUser='', gateMsg='', gateOk=false;
+function lastUser(){try{return localStorage.getItem('cashier.lastUser')||'';}catch(e){return '';}}
+function resetUser(){let u=new URLSearchParams(location.search).get('reset')||'';if(!u)try{u=localStorage.getItem('cashier.resetUser')||'';}catch(e){}return u.toLowerCase();}
 const gate=$('#gate');
 const MAXFAIL=5;
 function renderGate(){
@@ -952,21 +978,42 @@ function renderGate(){
     h=`<form class="login" id="gform" data-step="setpw"><h2>تغيير كلمة السر</h2><p class="note">أهلاً ${esc(userName(gateUser))}، كلمة السر الحالية مؤقتة. اختر كلمة سر خاصة بك (8 حروف على الأقل، فيها حروف وأرقام).</p>
       <label>كلمة السر الجديدة<input id="g-pw" type="password" required minlength="8" autocomplete="new-password" dir="ltr"></label><label>تأكيد كلمة السر<input id="g-pw2" type="password" required autocomplete="new-password" dir="ltr"></label>
       <div class="gerr" id="gerr">${esc(gateMsg)}</div><button class="btn pri" type="submit">حفظ والدخول</button><button class="btn" type="button" data-gback>رجوع</button></form>`;
+  }else if(gateStep==='forgot'){
+    h=`<form class="login" id="gform" data-step="forgot"><h2>نسيت كلمة السر</h2><p class="note">اكتب اسم المستخدم وإيميل الاسترجاع اللي سجّلته في «النسخ الاحتياطي والتشفير». هيوصلك رابط على الإيميل تفتحه وتعمل منه كلمة سر جديدة.</p>
+      <label>اسم المستخدم<input id="g-user" required autocomplete="username" dir="ltr" value="${esc(gateUser)}"></label>
+      <label>إيميل الاسترجاع<input id="g-email" type="email" required autocomplete="email" dir="ltr"></label>
+      <div class="gerr${gateOk?' gok':''}" id="gerr">${esc(gateMsg)}</div><button class="btn pri" type="submit">ابعت الرابط</button><button class="btn" type="button" data-gback>رجوع</button></form>`;
+  }else if(gateStep==='rk'){
+    h=`<form class="login" id="gform" data-step="rk"><h2>الدخول بمفتاح التشفير</h2><p class="note">اكتب اسم المستخدم ومفتاح التشفير اللي حفظته. لو نسيت كلمة السر اكتب واحدة جديدة، أو سيبها فاضية عشان تدخل بس.</p>
+      <label>اسم المستخدم<input id="g-user" required autocomplete="username" dir="ltr" value="${esc(gateUser)}"></label>
+      <label>مفتاح التشفير<input id="g-key" required autocomplete="off" spellcheck="false" dir="ltr" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"></label>
+      <label>كلمة سر جديدة (اختياري)<input id="g-pw" type="password" autocomplete="new-password" dir="ltr"></label><label>تأكيد كلمة السر الجديدة<input id="g-pw2" type="password" autocomplete="new-password" dir="ltr"></label>
+      <div class="gerr" id="gerr">${esc(gateMsg)}</div><button class="btn pri" type="submit">دخول</button><button class="btn" type="button" data-gback>رجوع</button></form>`;
+  }else if(gateStep==='emailreset'){
+    let em='';try{em=localStorage.getItem('cashier.resetEmail')||'';}catch(e){}
+    h=`<form class="login" id="gform" data-step="emailreset"><h2>كلمة سر جديدة</h2><p class="note">الرابط شغال. أكّد الإيميل اللي وصلك عليه الرابط واكتب كلمة السر الجديدة لـ <b dir="ltr">${esc(resetUser())}</b>.</p>
+      <label>الإيميل<input id="g-email" type="email" required autocomplete="email" dir="ltr" value="${esc(em)}"></label>
+      <label>كلمة السر الجديدة<input id="g-pw" type="password" required minlength="8" autocomplete="new-password" dir="ltr"></label><label>تأكيد كلمة السر<input id="g-pw2" type="password" required autocomplete="new-password" dir="ltr"></label>
+      <div class="gerr" id="gerr">${esc(gateMsg)}</div><button class="btn pri" type="submit">حفظ والدخول</button><button class="btn" type="button" data-gback>إلغاء</button></form>`;
   }else{
     h=`<form class="login" id="gform" data-step="login"><h2>تسجيل الدخول</h2><p class="note">Cashier · ${Object.values(BR).map(b=>esc(b.name)).join(' · ')}${encOn()?' · <span class="chip cash">مشفّر</span>':''}</p>
-      <label>اسم المستخدم<input id="g-user" required autocomplete="username" dir="ltr" value="${esc(gateUser)}"></label>
+      <label>اسم المستخدم<input id="g-user" required autocomplete="username" dir="ltr" value="${esc(gateUser||lastUser())}"></label>
       <label>كلمة السر<input id="g-pw" type="password" required autocomplete="current-password" dir="ltr"></label>
-      <div class="gerr" id="gerr">${esc(gateMsg)}</div><button class="btn pri" type="submit">دخول</button></form>`;
+      <label class="ck rem"><input type="checkbox" id="g-rem"${remembered()?' checked':''}> تذكرني على الجهاز ده</label>
+      <div class="gerr${gateOk?' gok':''}" id="gerr">${esc(gateMsg)}</div><button class="btn pri" type="submit">دخول</button>
+      <div class="glinks"><button type="button" class="linkbtn" data-gforgot>نسيت كلمة السر؟</button><button type="button" class="linkbtn" data-grk>🔑 الدخول بمفتاح التشفير</button></div></form>`;
   }
   gate.innerHTML=h;
   const f=$('#gform');if(f){const first=[...f.querySelectorAll('input')].find(i=>!i.value)||f.querySelector('input');first&&first.focus();}
 }
 const strong=pw=>pw.length>=8&&/[0-9]/.test(pw)&&/[^0-9]/.test(pw);
-gate.addEventListener('click',e=>{if(e.target.closest('[data-gback]')){gateStep='login';DK=null;gateMsg='';fauth.signOut().catch(()=>{});render();}if(e.target.closest('[data-gfresh]')){gateStep='fresh';gateMsg='';render();}});
+gate.addEventListener('click',e=>{if(e.target.closest('[data-gforgot]')){gateUser=$('#g-user')?.value.trim().toLowerCase()||gateUser;gateStep='forgot';gateMsg='';gateOk=false;return render();}
+  if(e.target.closest('[data-grk]')){gateUser=$('#g-user')?.value.trim().toLowerCase()||gateUser;gateStep='rk';gateMsg='';gateOk=false;return render();}
+  if(e.target.closest('[data-gback]')){if(gateStep==='emailreset')try{history.replaceState(null,'',location.pathname);}catch(_){}gateStep='login';DK=null;gateMsg='';gateOk=false;fauth.signOut().catch(()=>{});render();}if(e.target.closest('[data-gfresh]')){gateStep='fresh';gateMsg='';render();}});
 let gateBusy=false;
 gate.addEventListener('submit',async e=>{
   e.preventDefault(); if(gateBusy)return; const f=e.target, step=f.dataset.step; const v=id=>($('#'+id)?.value||'');
-  const err=m=>{gateMsg=m;const g=$('#gerr');if(g)g.textContent=m;};
+  const err=(m,ok)=>{gateMsg=m;gateOk=!!ok;const g=$('#gerr');if(g){g.textContent=m;g.classList.toggle('gok',!!ok);}};
   const btn=f.querySelector('button[type=submit]');gateBusy=true;btn&&(btn.disabled=true);err('');
   try{
   if(step==='setup'){
@@ -1015,9 +1062,44 @@ gate.addEventListener('submit',async e=>{
     if(!x.wk||!x.wb)return err('حسابك يحتاج كلمة سر مؤقتة من المالك قبل الدخول.');
     const o=await openWrap(pw,x); if(!o)return err('اسم المستخدم أو كلمة السر غير صحيحة.');
     DK=o.dk;myBundle=o.b||{};await loadAK();
+    const rem=!!$('#g-rem')?.checked;setRemember(rem);try{await FBX.setPersist(rem);}catch(_){}
     try{await withTimeout(fbSignIn(u,pw,myBundle),30000,'auth');}catch(e2){DK=null;AK=null;myBundle={};return err(fbErr(e2));}
     if(x.mustChange){gateStep='setpw';gateMsg='';return render();}
     me=u;await saveSession();await afterLogin('تسجيل دخول');return;
+  }
+  if(step==='forgot'){
+    const u=v('g-user').trim().toLowerCase(), em=v('g-email').trim().toLowerCase(); gateUser=u; const x=users[u];
+    if(!x)return err('اسم المستخدم غير موجود.');
+    if(!x.rk||!x.rk.em)return err(x.role==='owner'?'الحساب ده مالوش إيميل استرجاع. ادخل بمفتاح التشفير لو معاك، أو بكلمة السر وسجّل الإيميل من «النسخ الاحتياطي والتشفير».':'الحساب ده مالوش إيميل استرجاع. اطلب من المالك كلمة سر مؤقتة جديدة.');
+    if(!emailOk(em))return err('اكتب إيميل صحيح.');
+    try{localStorage.setItem('cashier.resetEmail',em);localStorage.setItem('cashier.resetUser',u);}catch(_){}
+    try{await withTimeout(FBX.sendLink(em,location.origin+location.pathname+'?reset='+encodeURIComponent(u)),30000,'link');}
+    catch(e2){if(e2)e2.link=1;return err(fbErr(e2));}
+    return err(`لو الإيميل ده هو المسجّل (${x.rk.em})، هيوصلك رابط خلال دقايق. افتحه من نفس الجهاز ده. لو مش لاقيه، بص في الـ Spam.`,true);
+  }
+  if(step==='rk'){
+    const u=v('g-user').trim().toLowerCase(), key=normRK(v('g-key')), pw=v('g-pw'); gateUser=u; const x=users[u];
+    if(!x)return err('اسم المستخدم أو مفتاح التشفير غير صحيح.');
+    if(x.locked)return err('هذا الحساب موقوف. تواصل مع المالك.');
+    if(!x.rk)return err('الحساب ده مالوش مفتاح تشفير. اتعمل من «النسخ الاحتياطي والتشفير».');
+    if(pw||v('g-pw2')){if(!strong(pw))return err('كلمة السر 8 حروف على الأقل وفيها حروف وأرقام.');if(pw!==v('g-pw2'))return err('كلمتا السر غير متطابقتين.');}
+    else if(x.mustChange)return err('لازم تكتب كلمة سر جديدة.');
+    err('جارٍ التحقق…');
+    const o=await openWrap(key,x.rk);if(!o)return err('اسم المستخدم أو مفتاح التشفير غير صحيح.');
+    return finishRecovery(u,o,pw,err,'دخول بمفتاح التشفير'+(pw?' وتغيير كلمة السر':''));
+  }
+  if(step==='emailreset'){
+    const u=resetUser(), em=v('g-email').trim().toLowerCase(), pw=v('g-pw'); const x=users[u];
+    if(!x||!x.rk)return err('المستخدم ده مالوش مفتاح استرجاع.');
+    if(!strong(pw))return err('كلمة السر 8 حروف على الأقل وفيها حروف وأرقام.'); if(pw!==v('g-pw2'))return err('كلمتا السر غير متطابقتين.');
+    err('جارٍ التحقق…');
+    try{await withTimeout(FBX.signInLink(em,location.href),30000,'link');}catch(e2){return err(fbErr(e2));}
+    let rk=null;try{const s=await withTimeout(db.doc('recovery/'+u).get(),30000);rk=s.exists?s.data().rk:null;}catch(_){}
+    try{await fauth.signOut();}catch(_){}
+    if(!rk)return err('الإيميل ده مش هو إيميل الاسترجاع المسجّل للمستخدم ده.');
+    const o=await openWrap(rk,x.rk);if(!o)return err('مفتاح الاسترجاع اتغيّر بعد ما اتبعت الرابط. اطلب رابط جديد.');
+    try{history.replaceState(null,'',location.pathname);localStorage.removeItem('cashier.resetUser');}catch(_){}
+    return finishRecovery(u,o,pw,err,'استرجاع كلمة السر بالإيميل');
   }
   if(step==='setpw'){
     const pw=v('g-pw'); if(!strong(pw))return err('كلمة السر 8 حروف على الأقل وفيها حروف وأرقام.'); if(pw!==v('g-pw2'))return err('كلمتا السر غير متطابقتين.');
@@ -1028,6 +1110,13 @@ gate.addEventListener('submit',async e=>{
   }
   }finally{gateBusy=false;btn&&(btn.disabled=false);}
 });
+async function finishRecovery(u,o,pw,err,what){const x=users[u];
+  DK=o.dk;myBundle=o.b||{};await loadAK();
+  try{await FBX.setPersist(remembered());}catch(_){}
+  try{if(!myBundle.sec)throw Object.assign(new Error('nosec'),{code:'nosec'});await withTimeout(fbSignIn(u,'',myBundle),30000,'auth');}
+  catch(e2){DK=null;AK=null;myBundle={};return err(e2.code==='nosec'?'المفتاح ده قديم. ادخل بكلمة السر واعمل مفتاح جديد.':fbErr(e2));}
+  if(pw){Object.assign(x,await makeWrap(pw,myBundle));x.mustChange=false;if(!await saveUsers()){return err('دخلت، بس كلمة السر الجديدة ماتحفظتش. حاول تاني.');}}
+  gateUser=u;me=u;gateStep='login';await saveSession();await afterLogin(what);}
 async function afterLogin(what){gateMsg='';lastAct=Date.now();startData();await decryptAll();pickBranch();logAudit({a:what});render();}
 async function migrateEncrypt(){setStatus('جارٍ تشفير البيانات…');
   try{if(raw.set&&!raw.set.enc){const v=raw.set;await db.doc('settings/main').set(await encDoc(v));}
@@ -1143,7 +1232,7 @@ function encStatus(){
    ${rows.map(([n,c])=>`<tr><td>${esc(n)}</td><td class="n">${c.e}</td><td class="n">${c.p}</td><td>${c.p?'<span class="chip" style="color:var(--exp)">يحتاج تشفير</span>':(c.e?'<span class="chip cash">مشفّر</span>':'<span class="note">لا توجد بيانات</span>')}</td></tr>`).join('')}
    </tbody></table></div>
    ${encOn()&&tP&&U().role==='owner'&&canWrite?'<div class="adds"><button class="btn pri" data-act="encnow">تشفير السجلات المتبقية الآن</button></div>':''}
-   <div class="adds" style="border-top:1px solid var(--line)"><span class="note">مفتاح فك التشفير مش محفوظ في أي مكان بشكل مقروء. بيتفتح في الذاكرة بس لما مستخدم يدخل بكلمة السر، وبيتمسح أول ما يخرج. لو كل المستخدمين نسيوا كلمات السر، البيانات والنسخ الاحتياطية مش هتتفتح.</span></div></section>`;
+   <div class="adds" style="border-top:1px solid var(--line)"><span class="note">مفتاح فك التشفير مش محفوظ في أي مكان بشكل مقروء. بيتفتح في الذاكرة بس لما مستخدم يدخل بكلمة السر، وبيتمسح أول ما يخرج. لو نسيت كلمة السر، تقدر تدخل بمفتاح التشفير أو برابط على إيميل الاسترجاع. من غير كلمة سر ولا مفتاح ولا إيميل، البيانات والنسخ الاحتياطية مش هتتفتح.</span></div></section>`;
 }
 function imMsg(st){let rev=0,ex=0,nd=0,old=0;
   for(const[dt,rows]of Object.entries(st.days)){const t=dayTot({rows});rev+=t.rev;ex+=t.expAll;if(rows.length)nd++;}
@@ -1153,8 +1242,39 @@ function imMsg(st){let rev=0,ex=0,nd=0,old=0;
     (st.bad?`<span style="color:var(--exp)">${st.bad} صف من غير تاريخ صحيح، ومش هيتستوردوا.</span><br>`:'')+
     (closedMs.length?`<span style="color:var(--exp)"><b>مايتعملش استيراد:</b> فترة ${esc(closedMs.join('، '))} مقفولة لفرع ${esc(BR[st.br].name)}. افتحها الأول من «غلق الفترات».</span>`:
     old?`<span style="color:var(--exp)">فرع ${esc(BR[st.br].name)} فيه ${old} يوم مسجّل في ${st.months.length>1?'الشهور دي':'الشهر ده'}. صفوف الملف هتتضاف تحت الموجود من غير ما يتمسح حاجة، فاتأكد إن الملف ده ماتستوردش قبل كده عشان مايتكررش.</span>`:`فرع ${esc(BR[st.br].name)} مافيهوش بيانات في ${st.months.length>1?'الشهور دي':'الشهر ده'}.`);}
+let rkShow=null;
+function rkSection(){const x=users[me];if(!x||!canWrite)return '';const r=x.rk;
+  return `<section class="panel"><div class="ph"><h2>🔑 مفتاح التشفير واسترجاع كلمة السر</h2>${r?`<span class="chip cash">متفعّل</span><span class="note">آخر مفتاح: ${esc(fmtTime(r.at))}${r.em?` · إيميل الاسترجاع: <span dir="ltr">${esc(r.em)}</span>`:' · من غير إيميل'}</span>`:'<span class="chip adv">مش متفعّل</span>'}</div>
+   <div class="adds" style="border:0;align-items:flex-end">
+    <label class="ck" style="flex-direction:column;align-items:flex-start">كلمة السر الحالية<input id="rk-pw" type="password" autocomplete="current-password" dir="ltr"></label>
+    <label class="ck" style="flex-direction:column;align-items:flex-start">إيميل الاسترجاع<input id="rk-email" type="email" autocomplete="email" dir="ltr" placeholder="name@gmail.com" style="min-width:16em"></label>
+    <button class="btn pri" data-act="mkrk">${r?'إنشاء مفتاح جديد':'إنشاء مفتاح التشفير'}</button><span class="gerr" id="rk-err"></span></div>
+   ${rkShow?`<div class="rkbox"><b>ده مفتاح التشفير بتاعك. اكتبه أو حمّله واحفظه في مكان آمن بعيد عن الجهاز. مش هيظهر تاني.</b><code class="rk" id="rk-code">${esc(rkShow)}</code>
+     <div class="bar"><button class="btn" data-act="rkcopy">نسخ</button><button class="btn" data-act="rkdl">⬇ تحميل كملف</button><button class="btn pri" data-act="rkdone">خلاص حفظته</button></div></div>`:''}
+   <p class="note" style="margin:0;padding:0 14px 14px">مفتاح التشفير بيفتح حسابك من غير كلمة السر، من زرار «الدخول بمفتاح التشفير» في صفحة الدخول. إيميل الاسترجاع بيخلّي زرار «نسيت كلمة السر» يبعتلك رابط تعمل منه كلمة سر جديدة، وأي حد يقدر يفتح الإيميل ده يقدر يفتح حسابك، فاستخدم إيميل محمي. كل مرة تعمل مفتاح جديد، القديم بيبطل.</p></section>`;}
+app.addEventListener('click',async e=>{const t=e.target.closest('[data-act="mkrk"],[data-act="rkcopy"],[data-act="rkdl"],[data-act="rkdone"]');if(!t)return;const a=t.dataset.act;
+  if(a==='rkdone'){rkShow=null;return render();}
+  if(a==='rkcopy'){try{await navigator.clipboard.writeText(rkShow);setStatus('اتنسخ ✓');}catch(_){const c=$('#rk-code');if(c){const r=document.createRange();r.selectNodeContents(c);const s=getSelection();s.removeAllRanges();s.addRange(r);}setStatus('حدّد المفتاح وانسخه');}return;}
+  if(a==='rkdl'){try{await dl.save({filename:`Cashier-Encryption-Key-${me}.txt`,data:new Blob([`Cashier · مفتاح التشفير\r\nالمستخدم: ${me}\r\nالتاريخ: ${fmtTime(new Date().toISOString())}\r\n\r\n${rkShow}\r\n\r\nاستخدمه من زرار «الدخول بمفتاح التشفير» في صفحة الدخول.\r\n`],{type:'text/plain;charset=utf-8'})});}catch(_){}return;}
+  const x=users[me];const er=$('#rk-err');const pw=$('#rk-pw').value, em=$('#rk-email').value.trim().toLowerCase();
+  if(em&&!emailOk(em)){er.textContent='اكتب إيميل صحيح.';return;}
+  er.textContent='جارٍ التحقق…';const o=await openWrap(pw,x);if(!o){er.textContent='كلمة السر الحالية غير صحيحة.';return;}
+  t.disabled=true;er.textContent='جارٍ الإنشاء…';
+  try{
+    const needSec=!myBundle.sec;if(needSec)myBundle={...myBundle,sec:newSecret()};
+    const key=genRK(), kn=normRK(key);
+    Object.assign(x,await makeWrap(pw,myBundle));x.rk={...await makeWrap(kn,myBundle),at:new Date().toISOString(),em:em?maskEm(em):''};
+    if(!await saveUsers()){er.textContent='تعذّر الحفظ: اتأكد إنك نشرت قواعد الحماية الجديدة.';return;}
+    await saveSession();
+    if(needSec){try{await FBX.updatePw(myBundle.sec);}catch(e2){er.textContent=fbErr(e2)+' المفتاح هيشتغل بعد ما تخرج وتدخل تاني بكلمة السر.';}}
+    let emOk=true;
+    try{if(em)await withTimeout(db.doc('recovery/'+me).set({email:em,rk:kn,u:me,at:new Date().toISOString()}),30000);else await withTimeout(db.doc('recovery/'+me).delete(),30000);}
+    catch(_){emOk=false;}
+    rkShow=key;logAudit({a:'إنشاء مفتاح تشفير جديد'+(em?' وإيميل استرجاع':'')});render();
+    if(!emOk){const r=$('#rk-err');if(r)r.textContent='المفتاح اتعمل، بس إيميل الاسترجاع ماتحفظش. اتأكد إنك نشرت قواعد الحماية الجديدة وجرب تاني.';}
+  }finally{t.disabled=false;}});
 function renderBackup(){
-  return `<div class="bar"><h2>النسخ الاحتياطي والتشفير</h2></div>`+encStatus()+`
+  return `<div class="bar"><h2>النسخ الاحتياطي والتشفير</h2></div>`+encStatus()+rkSection()+`
   <section class="panel"><div class="ph"><h2>تحميل نسخة احتياطية</h2></div>
    <div class="adds" style="border:0"><p class="note" style="margin:0;flex-basis:100%">النسخة فيها كل اليوميات لكل الفروع والتصنيفات والمستخدمين وسجل التعديلات، وهي مشفّرة زي ما هي في السيستم. ماتتفتحش غير بكلمة سر مستخدم من السيستم.</p>
    ${dl?'<button class="btn pri" data-act="backup">تحميل نسخة احتياطية الآن</button>':'<span class="note">التحميل غير متاح في هذا العرض.</span>'}</div></section>
@@ -1335,7 +1455,8 @@ render();
   await new Promise(r=>{const un=fauth.onAuthStateChanged(()=>{un();r();});});
   let first=true;
   db.doc('settings/users').onSnapshot(async s=>{if(!usersSaving){const v=s.exists?JSON.parse(JSON.stringify(s.data())):{};users=v.users||{};delete v.users;usersDoc=v;}
-    if(first){first=false;if(await restoreSession()){startData();await decryptAll();pickBranch();}ready=true;render();return;}
+    if(first){first=false;let link=false;try{link=FBX.isLink(location.href)&&!!resetUser();}catch(_){}
+      if(link){gateStep='emailreset';}else if(await restoreSession()){startData();await decryptAll();pickBranch();}ready=true;render();return;}
     checkMe();if(me&&selBr.some(b=>!userBranches().includes(b)))pickBranch();refresh();
   },e=>{ready=true;app.hidden=false;app.innerHTML='<div class="empty">تعذّر الاتصال بـ Firebase: '+esc(e.code||e.message)+'. تأكد إنك عملت Firestore Database ولصقت قواعد الحماية ودوست Publish.</div>';});
 })();
