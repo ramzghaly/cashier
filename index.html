@@ -336,7 +336,7 @@ function dayTot(d){
   for(const r of d.rows||[]){for(const k of [...REV,...EXPK])t[k]+=num(r[k]);}
   t.rev=t.cash+t.visa+t.tcash+t.tvisa+t.fin; t.talabat=t.tcash+t.tvisa;
   t.expAll=t.exp+t.ext+t.bank+t.adv;
-  t.net=t.cash+t.tcash+t.fin-t.exp-t.adv;   // النقدية المتوقعة في الدرج
+  t.net=t.cash-t.exp-t.adv;   // النقدية المتوقعة في الدرج
   t.netCashAll=t.net-t.ext;  t.netVisa=t.visa+t.tvisa-t.bank;  // صافي الكاش / الفيزا بعد كل المصروفات
   return t;
 }
@@ -447,7 +447,7 @@ function renderDay(){
   </table></div>
   ${ce?`<div class="adds"><button class="btn" data-act="addrows">+ 5 صفوف</button><span class="note">Enter ينقلك للصف اللي تحته. التوجيه بيتحدد تلقائياً من الوصف لو مربوط في التصنيفات.</span></div>`:''}
   </section>
-  <p class="note">صافي الكاش في الدرج = كاش + طلبات كاش + تمويل − مصروفات − سلف. المصروف الخارجي والمصروف من البنك بيظهروا في إجمالي المصروفات ومش بيتخصموا من الدرج.</p>
+  <p class="note">صافي الكاش في الدرج = كاش − مصروفات − سلف. المصروف الخارجي والمصروف من البنك بيظهروا في إجمالي المصروفات ومش بيتخصموا من الدرج.</p>
   <datalist id="descs">${[...new Set([...Object.keys(settings.map),...Object.values(days).flatMap(x=>(x.rows||[]).map(e=>e.desc))].filter(Boolean))].slice(0,600).map(s=>`<option value="${esc(s)}">`).join('')}</datalist>`;
 }
 function dayKpis(t){return `${kpi('إجمالي الإيرادات',t.rev)}${kpi('كاش',t.cash,'cash')}${kpi('فيزا',t.visa,'visa')}${kpi('طلبات كاش',t.tcash,'talabat')}${kpi('طلبات فيزا',t.tvisa,'talabat')}${kpi('تمويل',t.fin)}${kpi('إجمالي المصروفات',t.expAll)}${kpi('مصروفات',t.exp,'exp')}${kpi('مصروف خارجي',t.ext,'exp')}${kpi('مصروف من البنك',t.bank,'exp')}${kpi('السلف',t.adv,'adv')}${kpi('صافي الكاش في الدرج',t.net,'',true)}`;}
@@ -523,7 +523,7 @@ function renderMonth(){
     ${kpi('صافي الكاش في الدرج',netCash,'',true)}${kpi('صافي الكاش بعد المصروفات',T.netCashAll,'',true)}${kpi('صافي الفيزا بعد المصروفات',T.netVisa,'',true)}
   </div>
   <section class="panel"><div class="scroll"><table>${body}</table></div></section>
-  <p class="note">صافي الكاش في الدرج = كاش + طلبات كاش + تمويل − مصروفات − سلف. صافي الكاش بعد المصروفات = صافي الكاش في الدرج − المصروف الخارجي. صافي الفيزا بعد المصروفات = فيزا + طلبات فيزا − المصروف من البنك. ${multi?'اضغط على أي شهر لعرض أيامه.':'اضغط على أي يوم لفتح يوميته.'}</p>`;
+  <p class="note">صافي الكاش في الدرج = كاش − مصروفات − سلف. صافي الكاش بعد المصروفات = كاش − مصروفات − سلف − مصروف خارجي. صافي الفيزا بعد المصروفات = فيزا + طلبات فيزا − المصروف من البنك. ${multi?'اضغط على أي شهر لعرض أيامه.':'اضغط على أي يوم لفتح يوميته.'}</p>`;
 }
 
 function monthLines(m){
