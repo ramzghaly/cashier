@@ -331,12 +331,13 @@ function lineCat(r){ if(!num(r.exp)&&!num(r.ext)&&!num(r.bank)&&num(r.adv)) retu
 
 /* ---------- totals ---------- */
 function dayTot(d){
-  const t={cash:0,visa:0,tcash:0,tvisa:0,fin:0,rev:0,exp:0,ext:0,bank:0,adv:0,expAll:0,talabat:0,net:0};
+  const t={cash:0,visa:0,tcash:0,tvisa:0,fin:0,rev:0,exp:0,ext:0,bank:0,adv:0,expAll:0,talabat:0,net:0,netCashAll:0,netVisa:0};
   if(!d) return t;
   for(const r of d.rows||[]){for(const k of [...REV,...EXPK])t[k]+=num(r[k]);}
   t.rev=t.cash+t.visa+t.tcash+t.tvisa+t.fin; t.talabat=t.tcash+t.tvisa;
   t.expAll=t.exp+t.ext+t.bank+t.adv;
   t.net=t.cash+t.tcash+t.fin-t.exp-t.adv;   // النقدية المتوقعة في الدرج
+  t.netCashAll=t.net-t.ext;  t.netVisa=t.visa+t.tvisa-t.bank;  // صافي الكاش / الفيزا بعد كل المصروفات
   return t;
 }
 const hasData=t=>!!(t.rev||t.expAll);
@@ -519,10 +520,10 @@ function renderMonth(){
   <div class="kpis">
     ${kpi('إجمالي الإيراد',T.rev)}${kpi('كاش',T.cash,'cash')}${kpi('فيزا',T.visa,'visa')}${kpi('طلبات',T.talabat,'talabat')}
     ${kpi('مصروفات',T.exp,'exp')}${kpi('سلف',T.adv,'adv')}${kpi('مصروف خارجي',T.ext)}${kpi('مصروف من البنك',T.bank)}${kpi('تمويل',T.fin)}
-    ${kpi('صافي الكاش في الدرج',netCash,'',true)}
+    ${kpi('صافي الكاش في الدرج',netCash,'',true)}${kpi('صافي الكاش بعد المصروفات',T.netCashAll,'',true)}${kpi('صافي الفيزا بعد المصروفات',T.netVisa,'',true)}
   </div>
   <section class="panel"><div class="scroll"><table>${body}</table></div></section>
-  <p class="note">صافي الكاش في الدرج = كاش + طلبات كاش + تمويل − مصروفات − سلف. ${multi?'اضغط على أي شهر لعرض أيامه.':'اضغط على أي يوم لفتح يوميته.'}</p>`;
+  <p class="note">صافي الكاش في الدرج = كاش + طلبات كاش + تمويل − مصروفات − سلف. صافي الكاش بعد المصروفات = صافي الكاش في الدرج − المصروف الخارجي. صافي الفيزا بعد المصروفات = فيزا + طلبات فيزا − المصروف من البنك. ${multi?'اضغط على أي شهر لعرض أيامه.':'اضغط على أي يوم لفتح يوميته.'}</p>`;
 }
 
 function monthLines(m){
